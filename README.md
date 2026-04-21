@@ -1,7 +1,7 @@
 # dep_clean
 
 [![Rust](https://github.com/Luminaw/dep_clean/actions/workflows/rust.yml/badge.svg)](https://github.com/Luminaw/dep_clean/actions/workflows/rust.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 
 `dep_clean` is a simple, surgical CLI tool written in Rust to help you reclaim disk space by recursively deleting unnecessary dependency folders and files based on glob patterns, while respecting ignore rules and file age.
 
@@ -96,4 +96,4 @@ cargo test
 
 ## License
 
-GPL-3.0
+This project is licensed under the **GNU General Public License v3.0**. See the [LICENSE](LICENSE) file for details.
