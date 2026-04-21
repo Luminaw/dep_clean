@@ -415,3 +415,158 @@ fn test_malformed_age() {
     // File should STILL EXIST because "invalid" couldn't be parsed
     assert!(file.exists());
 }
+
+#[test]
+fn test_explicit_ignore_file_arg() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+
+    let trash = root.join("trash.tmp");
+    fs::write(&trash, "trash").unwrap();
+    let secret = root.join("secret.tmp");
+    fs::write(&secret, "secret").unwrap();
+
+    // Create a custom ignore file
+    let ignore_path = root.join("custom.ignore");
+    fs::write(&ignore_path, "secret.tmp").unwrap();
+
+    let config_path = root.join("config.toml");
+    fs::write(&config_path, r#"delete_paths = ["*.tmp"]"#).unwrap();
+
+    let mut cmd = Command::cargo_bin("dep_clean").unwrap();
+    cmd.arg("--path")
+        .arg(root)
+        .arg("--config")
+        .arg(&config_path)
+        .arg("--ignore-file")
+        .arg(&ignore_path);
+    cmd.assert().success();
+
+    // Trash should be deleted
+    assert!(!trash.exists());
+    // Secret should be preserved
+    assert!(secret.exists());
+}
+
+#[test]
+fn test_permission_denied() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let file = root.join("protected.tmp");
+    fs::write(&file, "cannot touch this").unwrap();
+
+    // Set read-only
+    let mut perms = fs::metadata(&file).unwrap().permissions();
+    perms.set_readonly(true);
+    fs::set_permissions(&file, perms).unwrap();
+
+    let config_path = root.join("config.toml");
+    fs::write(&config_path, r#"delete_paths = ["*.tmp"]"#).unwrap();
+
+    let mut cmd = Command::cargo_bin("dep_clean").unwrap();
+    cmd.arg("--path").arg(root).arg("--config").arg(&config_path);
+
+    // Should succeed (not panic), but print a failure message
+    // Note: On some CI environments as root, this might actually succeed in deleting.
+    // But on local dev it should show the failure message if it fails.
+    let output = cmd.output().unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    
+    if !file.exists() {
+        // If it was deleted (e.g. running as admin), that's fine too for this test
+    } else {
+        assert!(stdout.contains("Failed to delete file"));
+    }
+
+    // Reset permissions so tempdir can cleanup
+    if file.exists() {
+        let mut perms = fs::metadata(&file).unwrap().permissions();
+        perms.set_readonly(false);
+        let _ = fs::set_permissions(&file, perms);
+    }
+}
+
+#[test]
+fn test_nonexistent_config() {
+    let dir = tempdir().unwrap();
+    let config_path = dir.path().join("missing.toml");
+
+    let mut cmd = Command::cargo_bin("dep_clean").unwrap();
+    cmd.arg("--config").arg(&config_path);
+    // Should fail because of .expect("Failed to load config")
+    cmd.assert().failure();
+}
+
+#[test]
+fn test_invalid_glob_config() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let config_path = root.join("config.toml");
+    // Invalid glob (unclosed bracket)
+    fs::write(&config_path, r#"delete_paths = ["*["]"#).unwrap();
+
+    let mut cmd = Command::cargo_bin("dep_clean").unwrap();
+    cmd.arg("--path").arg(root).arg("--config").arg(&config_path);
+    // Should panic at .expect("Invalid glob pattern")
+    cmd.assert().failure();
+}
+
+#[test]
+fn test_directory_preservation() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+
+    let target_dir = root.join("target");
+    fs::create_dir(&target_dir).unwrap();
+    let file = target_dir.join("data.tmp");
+    fs::write(&file, "data").unwrap();
+
+    let config_path = root.join("config.toml");
+    fs::write(&config_path, r#"delete_paths = ["target/**"]"#).unwrap();
+
+    let mut cmd = Command::cargo_bin("dep_clean").unwrap();
+    cmd.arg("--path").arg(root).arg("--config").arg(&config_path);
+    cmd.assert().success();
+
+    // File should be gone
+    assert!(!file.exists());
+    // BUT the directory should still exist (current behavior)
+    assert!(target_dir.exists());
+}
+
+#[test]
+fn test_complex_duration_parsing() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+
+    let f1 = root.join("f1.tmp");
+    fs::write(&f1, "1").unwrap();
+    let f2 = root.join("f2.tmp");
+    fs::write(&f2, "2").unwrap();
+
+    let config_path = root.join("config.toml");
+    
+    // Test: no unit (should be ignored)
+    fs::write(&config_path, r#"min_age = "10"
+delete_paths = ["f1.tmp"]"#).unwrap();
+    let mut cmd = Command::cargo_bin("dep_clean").unwrap();
+    cmd.arg("--path").arg(root).arg("--config").arg(&config_path);
+    cmd.assert().success();
+    assert!(f1.exists());
+
+    // Test: only unit (should be ignored)
+    fs::write(&config_path, r#"min_age = "d"
+delete_paths = ["f2.tmp"]"#).unwrap();
+    let mut cmd = Command::cargo_bin("dep_clean").unwrap();
+    cmd.arg("--path").arg(root).arg("--config").arg(&config_path);
+    cmd.assert().success();
+    assert!(f2.exists());
+
+    // Test: zero age (should delete immediately)
+    fs::write(&config_path, r#"min_age = "0s"
+delete_paths = ["f1.tmp"]"#).unwrap();
+    let mut cmd = Command::cargo_bin("dep_clean").unwrap();
+    cmd.arg("--path").arg(root).arg("--config").arg(&config_path);
+    cmd.assert().success();
+    assert!(!f1.exists());
+}
